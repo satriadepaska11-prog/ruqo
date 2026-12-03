@@ -3,7 +3,7 @@ import mysql from 'mysql2/promise'
 import bcrypt from 'bcryptjs'
 import { readFileSync } from 'fs'
 const e = process.env, name = e.DB_NAME || 'ruqo'
-const c = await mysql.createConnection({ host: e.DB_HOST || 'localhost', user: e.DB_USER || 'root', password: e.DB_PASSWORD || '', multipleStatements: true })
+const c = await mysql.createConnection({ host: e.DB_HOST || 'localhost', user: e.DB_USER || 'root', password: e.DB_PASSWORD || '', port: +(e.DB_PORT || 3306), ssl: e.DB_SSL === 'true' ? { minVersion: 'TLSv1.2', rejectUnauthorized: true } : undefined, multipleStatements: true })
 await c.query(`CREATE DATABASE IF NOT EXISTS \`${name}\` CHARACTER SET utf8mb4`); await c.query(`USE \`${name}\``)
 await c.query(readFileSync(new URL('./schema.sql', import.meta.url), 'utf8'))
 // Migrasi untuk database lama (aman diulang)

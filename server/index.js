@@ -7,7 +7,7 @@ import bcrypt from 'bcryptjs'
 import jwt from 'jsonwebtoken'
 const e = process.env, SECRET = e.JWT_SECRET
 if (!SECRET || SECRET.length < 16) throw new Error('Set JWT_SECRET (min 16 karakter) di server/.env')
-const db = mysql.createPool({ host: e.DB_HOST || 'localhost', user: e.DB_USER || 'root', password: e.DB_PASSWORD || '', database: e.DB_NAME || 'ruqo', dateStrings: true, connectionLimit: 10 })
+const db = mysql.createPool({ host: e.DB_HOST || 'localhost', user: e.DB_USER || 'root', password: e.DB_PASSWORD || '', port: +(e.DB_PORT || 3306), ssl: e.DB_SSL === 'true' ? { minVersion: 'TLSv1.2', rejectUnauthorized: true } : undefined, database: e.DB_NAME || 'ruqo', dateStrings: true, connectionLimit: 10 })
 const app = express(); app.use(cors({ origin: e.CORS_ORIGIN || 'http://localhost:5173' })); app.use(express.json({ limit: '8mb' }))
 const q = async (sql, p = []) => (await db.query(sql, p))[0]
 const uid = p => p + '-' + crypto.randomUUID().slice(0, 8)
