@@ -16,6 +16,15 @@ const wrap = f => async (req, res) => { try { res.json(await f(req)) } catch (x)
 const tx = async fn => { const c = await db.getConnection(); try { await c.beginTransaction(); const r = await fn(c); await c.commit(); return r } catch (x) { await c.rollback(); throw x } finally { c.release() } }
 const need = (...roles) => (req, res, next) => req.user && (!roles.length || roles.includes(req.user.role)) ? next() : res.status(req.user ? 403 : 401).json({ message: req.user ? 'Akses ditolak' : 'Silakan login' })
 app.use('/api', (req, _, next) => { try { req.user = jwt.verify((req.headers.authorization || '').slice(7), SECRET) } catch { } next() })
+// Migrasi ringan saat server menyala (aman diulang): kolom jenis & data pada tabel messages
+async function migrate() {
+  const have = (await q("SELECT column_name c FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='messages'")).map(r => String(r.c).toLowerCase())
+  if (!have.includes('type')) await q("ALTER TABLE messages ADD COLUMN `type` ENUM('text','image','location') NOT NULL DEFAULT 'text'")
+  if (!have.includes('data')) await q('ALTER TABLE messages ADD COLUMN `data` LONGTEXT NULL')
+}
+await migrate().catch(x => console.error('migrate dilewati:', x.message))
+// Daftar pesan: isi gambar tidak ikut dikirim (diambil terpisah lewat /api/messages/:id/image)
+const MSG = "SELECT id,ownerId,senderId,senderRole,body,`type`,IF(`type`='image',NULL,`data`) AS `data`,createdAt FROM messages"
 const addMonths = (d, n) => { const x = new Date(d); x.setMonth(x.getMonth() + n); return x.toISOString().slice(0, 10) }
 const fix = p => ({ ...p, facilities: typeof p.facilities === 'string' ? JSON.parse(p.facilities) : p.facilities || [] })
 const session = u => ({ id: u.id, name: u.name, email: u.email, role: u.role, token: jwt.sign({ id: u.id, name: u.name, email: u.email, role: u.role }, SECRET, { expiresIn: '7d' }) })
@@ -70,8 +79,8 @@ app.get('/api/all', wrap(async req => {
   const out = { properties: u.role === 'owner' ? P.filter(p => p.ownerId === u.id) : P, rentals: await sel('rentals'), transactions: await sel('transactions'), contracts: await sel('contracts'),
     payments: await q(`SELECT * FROM payments WHERE transactionId IN (SELECT id FROM transactions WHERE ${by[0]})`, a),
     tenants: u.role === 'admin' ? await q('SELECT * FROM tenants') : u.role === 'tenant' ? await q('SELECT * FROM tenants WHERE userId=?', [u.id]) : await q(`SELECT id,name,phone,email FROM tenants WHERE id IN (SELECT tenantId FROM rentals WHERE ${by[0]})`, a) }
-  if (u.role === 'admin') { out.users = await q("SELECT id,name,email,role FROM users WHERE role IN ('owner','tenant')"); out.messages = await q('SELECT * FROM messages ORDER BY id'); out.resets = await q("SELECT r.id,r.createdAt,u.name,u.email,u.role FROM password_resets r JOIN users u ON u.id=r.userId WHERE r.status='PENDING' ORDER BY r.createdAt") }
-  else out.messages = await q('SELECT * FROM messages WHERE ownerId=? ORDER BY id', [u.id])
+  if (u.role === 'admin') { out.users = await q("SELECT id,name,email,role FROM users WHERE role IN ('owner','tenant')"); out.messages = await q(MSG + ' ORDER BY id'); out.resets = await q("SELECT r.id,r.createdAt,u.name,u.email,u.role FROM password_resets r JOIN users u ON u.id=r.userId WHERE r.status='PENDING' ORDER BY r.createdAt") }
+  else out.messages = await q(MSG + ' WHERE ownerId=? ORDER BY id', [u.id])
   return out }))
 // ---- Pemesanan (total dihitung server, bukan dari klien)
 app.post('/api/bookings', need('tenant'), wrap(async req => {
@@ -139,8 +148,21 @@ app.post('/api/transactions/:id/sync', need('tenant', 'admin'), wrap(async req =
   return { changed: true } }))
 // ---- Pesan pengguna (pemilik/penyewa) <-> admin. messages.ownerId = id pemilik percakapan
 app.post('/api/messages', need('admin', 'owner', 'tenant'), wrap(async req => {
-  const body = String(req.body.body || '').trim().slice(0, 2000); if (!body) throw err(400, 'Pesan kosong')
+  const type = req.body.type || 'text', data = req.body.data, body = String(req.body.body || '').trim().slice(0, 2000)
+  if (!['text', 'image', 'location'].includes(type)) throw err(400, 'Jenis pesan tidak valid')
+  let stored = null
+  if (type === 'text' && !body) throw err(400, 'Pesan kosong')
+  if (type === 'image') {
+    if (typeof data !== 'string' || data.length > 2000000 || !/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(data)) throw err(400, 'Gambar tidak valid atau terlalu besar (maks. sekitar 1,5 MB)')
+    stored = data }
+  if (type === 'location') {
+    if (typeof data?.lat !== 'number' || typeof data?.lng !== 'number' || !(Math.abs(data.lat) <= 90) || !(Math.abs(data.lng) <= 180)) throw err(400, 'Lokasi tidak valid')
+    stored = JSON.stringify({ lat: data.lat, lng: data.lng }) }
   const ownerId = req.user.role === 'admin' ? req.body.ownerId : req.user.id
   const [o] = await q("SELECT id FROM users WHERE id=? AND role IN ('owner','tenant')", [ownerId]); if (!o) throw err(404, 'Pengguna tidak ditemukan')
-  await q('INSERT INTO messages SET ?', [{ ownerId, senderId: req.user.id, senderRole: req.user.role, body }]); return { ok: true } }))
+  await q('INSERT INTO messages SET ?', [{ ownerId, senderId: req.user.id, senderRole: req.user.role, body, type, data: stored }]); return { ok: true } }))
+app.get('/api/messages/:id/image', need('admin', 'owner', 'tenant'), wrap(async req => {
+  const [m] = await q("SELECT ownerId,`data` FROM messages WHERE id=? AND `type`='image'", [req.params.id])
+  if (!m || (req.user.role !== 'admin' && m.ownerId !== req.user.id)) throw err(404, 'Gambar tidak ditemukan')
+  return { data: m.data } }))
 app.listen(e.PORT || 3000, () => console.log('RUQO API berjalan di port', e.PORT || 3000))

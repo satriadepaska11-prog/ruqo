@@ -8,6 +8,10 @@ await c.query(`CREATE DATABASE IF NOT EXISTS \`${name}\` CHARACTER SET utf8mb4`)
 await c.query(readFileSync(new URL('./schema.sql', import.meta.url), 'utf8'))
 // Migrasi untuk database lama (aman diulang)
 await c.query("ALTER TABLE messages MODIFY senderRole ENUM('admin','owner','tenant') NOT NULL")
+for (const [c1, ddl] of [['type', "ADD COLUMN `type` ENUM('text','image','location') NOT NULL DEFAULT 'text'"], ['data', 'ADD COLUMN `data` LONGTEXT NULL']]) {
+  const [[x]] = await c.query("SELECT COUNT(*) n FROM information_schema.columns WHERE table_schema=? AND table_name='messages' AND column_name=?", [name, c1])
+  if (!x.n) await c.query('ALTER TABLE messages ' + ddl)
+}
 const [[col]] = await c.query("SELECT COUNT(*) n FROM information_schema.columns WHERE table_schema=? AND table_name='payments' AND column_name='orderId'", [name])
 if (!col.n) await c.query('ALTER TABLE payments ADD COLUMN orderId VARCHAR(60) NULL')
 const mk = async (id, n, email, pw, role) => { if (!pw) return console.warn(`! ${role}: password kosong di .env, akun dilewati`); await c.query('INSERT IGNORE INTO users SET ?', [{ id, name: n, email, password: await bcrypt.hash(pw, 10), role }]) }

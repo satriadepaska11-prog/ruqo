@@ -28,4 +28,5 @@ export const createBooking = ({ property, form }) => call('/bookings', 'POST', {
 export const payTransaction = id => call(`/transactions/${id}/pay`, 'POST')
 export const syncPayment = id => call(`/transactions/${id}/sync`, 'POST')
 export const setPaymentStatus = (id, status) => call(`/transactions/${id}/status`, 'POST', { status })
-export const sendMessage = (body, ownerId) => call('/messages', 'POST', { body, ownerId })
+export const sendMessage = (body, ownerId, extra = {}) => call('/messages', 'POST', { body, ownerId, ...extra })
+export const getMessageImage = id => call(`/messages/${id}/image`)
